@@ -61,7 +61,7 @@
           <button id="wkPrev" class="btn btn-sm" aria-label="上一週">‹ 上一週</button>
           <label class="muted">週 <input type="date" id="wkDate" aria-label="選擇這週任一天"></label>
           <button id="wkNext" class="btn btn-sm" aria-label="下一週">下一週 ›</button>
-          <button id="wkThis" class="btn btn-sm">本週</button>
+          <button id="wkThis" class="btn btn-sm">報告週</button>
           <button id="wkExport" class="btn btn-sm btn-primary">匯出 Excel</button>
         </div>
         <div class="dash-filter" id="dashFilter">
@@ -1235,6 +1235,7 @@ $('dashGo').addEventListener('click', () => { DASH.range = 'custom'; loadDash();
 const WK = { date: '', data: null };
 const wkDay = s => '日一二三四五六'[new Date(s + 'T00:00:00').getDay()];
 const md = s => s ? s.slice(5).replace('-', '/') : '';
+const lastWeek = () => { const d = new Date(); d.setDate(d.getDate() - 7); return ymd(d); };
 const addDays = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return ymd(d); };
 
 function setDashMode(m) {
@@ -1248,7 +1249,7 @@ $('dashMode').addEventListener('click', e => { const b = e.target.closest('[data
 
 function loadWeekly(date) {
   if (date !== undefined) WK.date = date;
-  if (!WK.date) WK.date = ymd(new Date());
+  if (!WK.date) WK.date = lastWeek(); // 報告日（通常週二）看的是上一週：上上週日～上週六
   $('wkDate').value = WK.date;
   $('dashBody').innerHTML = '<p class="muted">載入中…</p>';
   App.call('a_weekly', { date: WK.date })
@@ -1257,7 +1258,7 @@ function loadWeekly(date) {
 }
 $('wkPrev').addEventListener('click', () => loadWeekly(addDays(WK.date, -7)));
 $('wkNext').addEventListener('click', () => loadWeekly(addDays(WK.date, 7)));
-$('wkThis').addEventListener('click', () => loadWeekly(ymd(new Date())));
+$('wkThis').addEventListener('click', () => loadWeekly(lastWeek()));
 $('wkDate').addEventListener('change', () => { if ($('wkDate').value) loadWeekly($('wkDate').value); });
 
 function renderWeekly(d) {
@@ -1272,7 +1273,7 @@ function renderWeekly(d) {
   const tbl = (head, rows, empty) => `<div class="table-wrap"><table class="dash-table">${row(head, true)}${rows.join('') || row([empty].concat(head.slice(1).map(() => '')))}</table></div>`;
   $('dashBody').innerHTML = `
     ${warn.length ? `<div class="banner banner-warn">${warn.join('<br>')}</div>` : ''}
-    <h3>本週 <span class="muted">${App.esc(d.from)}（日）～ ${App.esc(d.to)}（六），依出貨日</span></h3>
+    <h3>報告週 <span class="muted">${App.esc(d.from)}（日）～ ${App.esc(d.to)}（六），依出貨日</span></h3>
     <div class="kpis">
       ${kpi('本週出貨量', qtyFmt(w.qty), est(w))}
       ${kpi('本週銷售額', money(w.sales))}
