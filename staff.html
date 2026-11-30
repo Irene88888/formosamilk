@@ -53,7 +53,18 @@
     <section class="panel">
       <div class="section-head" style="flex-wrap:wrap;gap:8px">
         <h2>儀表板</h2>
-        <div class="dash-filter">
+        <nav class="tabs" id="dashMode" style="margin:0">
+          <button class="btn btn-sm tab" data-dmode="overview" aria-selected="true">總覽</button>
+          <button class="btn btn-sm tab" data-dmode="weekly" aria-selected="false">每週報告</button>
+        </nav>
+        <div class="dash-filter" id="wkFilter" hidden>
+          <button id="wkPrev" class="btn btn-sm" aria-label="上一週">‹ 上一週</button>
+          <label class="muted">週 <input type="date" id="wkDate" aria-label="選擇這週任一天"></label>
+          <button id="wkNext" class="btn btn-sm" aria-label="下一週">下一週 ›</button>
+          <button id="wkThis" class="btn btn-sm">本週</button>
+          <button id="wkExport" class="btn btn-sm btn-primary">匯出 Excel</button>
+        </div>
+        <div class="dash-filter" id="dashFilter">
           <nav class="tabs" id="dashQuick" style="margin:0">
             <button class="btn btn-sm tab" data-range="month">本月</button>
             <button class="btn btn-sm tab" data-range="last">上月</button>
@@ -226,7 +237,7 @@ function setMode(mode, force) {
   if (mode === 'orders') renderAll();
   else if (mode === 'sheet') renderSheetForm();
   else if (mode === 'pallet') loadPallets();
-  else if (mode === 'dash') loadDash();
+  else if (mode === 'dash') { if (DASH.mode === 'weekly') loadWeekly(); else loadDash(); }
   else if (mode === 'products') loadProducts();
   else loadAccounts();
 }
@@ -1219,6 +1230,125 @@ function loadDash(k) {
 }
 $('dashQuick').addEventListener('click', e => { const b = e.target.closest('[data-range]'); if (b) loadDash(b.dataset.range); });
 $('dashGo').addEventListener('click', () => { DASH.range = 'custom'; loadDash(); });
+
+/* ───── 每週報告（週日～週六，依出貨日） ───── */
+const WK = { date: '', data: null };
+const wkDay = s => '日一二三四五六'[new Date(s + 'T00:00:00').getDay()];
+const md = s => s ? s.slice(5).replace('-', '/') : '';
+const addDays = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return ymd(d); };
+
+function setDashMode(m) {
+  DASH.mode = m;
+  document.querySelectorAll('#dashMode [data-dmode]').forEach(b => b.setAttribute('aria-selected', b.dataset.dmode === m));
+  $('dashFilter').hidden = m !== 'overview';
+  $('wkFilter').hidden = m !== 'weekly';
+  if (m === 'weekly') loadWeekly(); else loadDash();
+}
+$('dashMode').addEventListener('click', e => { const b = e.target.closest('[data-dmode]'); if (b) setDashMode(b.dataset.dmode); });
+
+function loadWeekly(date) {
+  if (date !== undefined) WK.date = date;
+  if (!WK.date) WK.date = ymd(new Date());
+  $('wkDate').value = WK.date;
+  $('dashBody').innerHTML = '<p class="muted">載入中…</p>';
+  App.call('a_weekly', { date: WK.date })
+    .then(d => { WK.data = d; WK.date = d.from; $('wkDate').value = d.from; renderWeekly(d); })
+    .catch(e => { $('dashBody').innerHTML = `<p class="muted">${App.esc(e.message)}</p>`; });
+}
+$('wkPrev').addEventListener('click', () => loadWeekly(addDays(WK.date, -7)));
+$('wkNext').addEventListener('click', () => loadWeekly(addDays(WK.date, 7)));
+$('wkThis').addEventListener('click', () => loadWeekly(ymd(new Date())));
+$('wkDate').addEventListener('change', () => { if ($('wkDate').value) loadWeekly($('wkDate').value); });
+
+function renderWeekly(d) {
+  const w = d.week, c = d.cum;
+  const kpi = (label, value, sub) => `<div class="kpi"><div class="kpi-label">${label}</div><div class="kpi-value num">${value}</div>${sub ? `<div class="kpi-sub">${sub}</div>` : ''}</div>`;
+  const row = (cells, head) => `<tr>${cells.map((x, i) => head ? `<th${i ? ' class="r"' : ''}>${x}</th>` : `<td${i ? ' class="r num"' : ''}>${x}</td>`).join('')}</tr>`;
+  const est = t => t.estQty ? `含未出貨預估 ${qtyFmt(t.estQty)}` : '';
+  const warn = [];
+  if (d.missingSale.length) warn.push(`「${d.missingSale.map(App.esc).join('、')}」還沒設定售價，銷售額以 0 計算。`);
+  if (d.missingCost.length) warn.push(`「${d.missingCost.map(App.esc).join('、')}」沒有採購價，成本以 0 計算。`);
+  const ct = d.contract;
+  const tbl = (head, rows, empty) => `<div class="table-wrap"><table class="dash-table">${row(head, true)}${rows.join('') || row([empty].concat(head.slice(1).map(() => '')))}</table></div>`;
+  $('dashBody').innerHTML = `
+    ${warn.length ? `<div class="banner banner-warn">${warn.join('<br>')}</div>` : ''}
+    <h3>本週 <span class="muted">${App.esc(d.from)}（日）～ ${App.esc(d.to)}（六），依出貨日</span></h3>
+    <div class="kpis">
+      ${kpi('本週出貨量', qtyFmt(w.qty), est(w))}
+      ${kpi('本週銷售額', money(w.sales))}
+      ${kpi('本週預估毛利', money(w.margin), '毛利率 ' + pct(w.margin, w.sales))}
+    </div>
+    ${tbl(['出貨日', '出貨量', '銷售額', '預估毛利'], d.days.map(x => row([`${md(x.date)}（${wkDay(x.date)}）`, qtyFmt(x.qty) + (x.estQty ? '<span class="muted">（預估）</span>' : ''), money(x.sales), money(x.margin)])), '')}
+    <h3>本週依客戶</h3>
+    ${tbl(['客戶', '出貨量', '銷售額', '預估毛利'], d.customers.map(r => row([App.esc(r.name), qtyFmt(r.qty), money(r.sales), money(r.margin)])), '本週沒有出貨')}
+    <h3>本週依品項</h3>
+    ${tbl(['品項', '出貨量', '銷售額', '預估毛利'], d.products.map(r => row([App.esc(r.name), qtyFmt(r.qty) + ' ' + App.esc(r.unit), money(r.sales), money(r.margin)])), '本週沒有出貨')}
+    <h3>合約期間累計 ${c ? `<span class="muted">${App.esc(c.from)} ～ ${App.esc(c.to)}${ct.to ? `（合約到 ${App.esc(ct.to)}）` : ''}</span>` : ''}</h3>
+    ${c ? `<div class="kpis">
+      ${kpi('累計出貨量', qtyFmt(c.total.qty), est(c.total))}
+      ${kpi('累計銷售額', money(c.total.sales))}
+      ${kpi('累計毛利', money(c.total.margin), '毛利率 ' + pct(c.total.margin, c.total.sales))}
+    </div>
+    ${tbl(['客戶', '累計出貨量', '累計銷售額', '累計毛利'], c.customers.map(r => row([App.esc(r.name), qtyFmt(r.qty), money(r.sales), money(r.margin)])), '沒有資料')}`
+    : `<p class="muted">這週在合約起算日（${App.esc(ct.from || "—")}）之前，沒有累計資料。</p>`}
+    <p class="muted">已出貨的單用實際出貨數量；還沒出貨的單用訂購數量預估。毛利＝銷售額 − 採購成本。累計算到這週六（合約已結束就算到結束日）。</p>`;
+}
+
+$('wkExport').addEventListener('click', () => App.busy($('wkExport'), '匯出中…', async () => {
+  try {
+    const d = WK.data;
+    if (!d) throw new Error('請先載入報告');
+    if (!window.ExcelJS) throw new Error('Excel 元件載入失敗，請重新整理頁面');
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('每週報告');
+    ws.columns = [{ width: 22 }, { width: 16 }, { width: 18 }, { width: 18 }, { width: 12 }];
+    const NT = '"NT$" #,##0', Q = '#,##0';
+    const bold = r => { r.font = { bold: true }; return r; };
+    const head = cells => { const r = ws.addRow(cells); r.font = { bold: true }; r.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; c.border = { bottom: { style: 'thin' } }; }); };
+    const data = (cells) => { const r = ws.addRow(cells); r.getCell(2).numFmt = Q; r.getCell(3).numFmt = NT; r.getCell(4).numFmt = NT; r.getCell(5).numFmt = '0.0%'; return r; };
+    const rate = t => t.sales ? t.margin / t.sales : null;
+    ws.addRow(['每週報告']).font = { bold: true, size: 14 };
+    ws.addRow([`週間：${d.from}（日）～ ${d.to}（六），依出貨日`]);
+    ws.addRow([`匯出時間：${new Date().toLocaleString('zh-TW')}`]);
+    ws.addRow([]);
+    bold(ws.addRow(['一、本週']));
+    head(['項目', '出貨量', '銷售額', '預估毛利', '毛利率']);
+    bold(data(['本週合計', d.week.qty, d.week.sales, d.week.margin, rate(d.week)]));
+    d.days.forEach(x => data([`${x.date}（${wkDay(x.date)}）${x.estQty ? ' 含預估' : ''}`, x.qty, x.sales, x.margin, rate(x)]));
+    ws.addRow([]);
+    bold(ws.addRow(['本週依客戶']));
+    head(['客戶', '出貨量', '銷售額', '預估毛利', '毛利率']);
+    d.customers.forEach(r => data([r.name, r.qty, r.sales, r.margin, rate(r)]));
+    ws.addRow([]);
+    bold(ws.addRow(['本週依品項']));
+    head(['品項', '出貨量', '銷售額', '預估毛利', '毛利率']);
+    d.products.forEach(r => data([`${r.name}（${r.unit}）`, r.qty, r.sales, r.margin, rate(r)]));
+    ws.addRow([]);
+    if (d.cum) {
+      bold(ws.addRow([`二、合約期間累計（${d.cum.from} ～ ${d.cum.to}）`]));
+      head(['項目', '累計出貨量', '累計銷售額', '累計毛利', '毛利率']);
+      bold(data(['合計', d.cum.total.qty, d.cum.total.sales, d.cum.total.margin, rate(d.cum.total)]));
+      ws.addRow([]);
+      head(['依客戶', '累計出貨量', '累計銷售額', '累計毛利', '毛利率']);
+      d.cum.customers.forEach(r => data([r.name, r.qty, r.sales, r.margin, rate(r)]));
+      ws.addRow([]);
+      head(['依品項', '累計出貨量', '累計銷售額', '累計毛利', '毛利率']);
+      d.cum.products.forEach(r => data([`${r.name}（${r.unit}）`, r.qty, r.sales, r.margin, rate(r)]));
+    } else {
+      bold(ws.addRow(['二、合約期間累計：尚未設定合約期間']));
+    }
+    ws.addRow([]);
+    ws.addRow(['說明：已出貨的單用實際出貨數量；還沒出貨的單用訂購數量預估。毛利＝銷售額 − 採購成本。']);
+    if (d.missingSale.length) ws.addRow([`未設定售價（以 0 計）：${d.missingSale.join('、')}`]);
+    if (d.missingCost.length) ws.addRow([`沒有採購價（以 0 計）：${d.missingCost.join('、')}`]);
+    const buf = await wb.xlsx.writeBuffer();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = `每週報告_${d.from}_${d.to}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } catch (e) { App.toast(e.message, true); }
+}));
 
 function renderDash(d) {
   const sh = d.total.shipped, op = d.total.open, c = d.containers;
