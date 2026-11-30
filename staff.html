@@ -1301,46 +1301,20 @@ $('wkExport').addEventListener('click', () => App.busy($('wkExport'), '匯出中
     if (!window.ExcelJS) throw new Error('Excel 元件載入失敗，請重新整理頁面');
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('每週報告');
-    ws.columns = [{ width: 22 }, { width: 16 }, { width: 18 }, { width: 18 }, { width: 12 }];
-    const NT = '"NT$" #,##0', Q = '#,##0';
-    const bold = r => { r.font = { bold: true }; return r; };
-    const head = cells => { const r = ws.addRow(cells); r.font = { bold: true }; r.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; c.border = { bottom: { style: 'thin' } }; }); };
-    const data = (cells) => { const r = ws.addRow(cells); r.getCell(2).numFmt = Q; r.getCell(3).numFmt = NT; r.getCell(4).numFmt = NT; r.getCell(5).numFmt = '0.0%'; return r; };
+    ws.columns = [{ width: 34 }, { width: 14 }, { width: 18 }, { width: 18 }, { width: 10 }];
     const rate = t => t.sales ? t.margin / t.sales : null;
-    ws.addRow(['每週報告']).font = { bold: true, size: 14 };
-    ws.addRow([`週間：${d.from}（日）～ ${d.to}（六），依出貨日`]);
-    ws.addRow([`匯出時間：${new Date().toLocaleString('zh-TW')}`]);
+    ws.addRow([`每週報告　${d.from}（日）～ ${d.to}（六）`]).font = { bold: true, size: 14 };
     ws.addRow([]);
-    bold(ws.addRow(['一、本週']));
-    head(['項目', '出貨量', '銷售額', '預估毛利', '毛利率']);
-    bold(data(['本週合計', d.week.qty, d.week.sales, d.week.margin, rate(d.week)]));
-    d.days.forEach(x => data([`${x.date}（${wkDay(x.date)}）${x.estQty ? ' 含預估' : ''}`, x.qty, x.sales, x.margin, rate(x)]));
-    ws.addRow([]);
-    bold(ws.addRow(['本週依客戶']));
-    head(['客戶', '出貨量', '銷售額', '預估毛利', '毛利率']);
-    d.customers.forEach(r => data([r.name, r.qty, r.sales, r.margin, rate(r)]));
-    ws.addRow([]);
-    bold(ws.addRow(['本週依品項']));
-    head(['品項', '出貨量', '銷售額', '預估毛利', '毛利率']);
-    d.products.forEach(r => data([`${r.name}（${r.unit}）`, r.qty, r.sales, r.margin, rate(r)]));
-    ws.addRow([]);
-    if (d.cum) {
-      bold(ws.addRow([`二、合約期間累計（${d.cum.from} ～ ${d.cum.to}）`]));
-      head(['項目', '累計出貨量', '累計銷售額', '累計毛利', '毛利率']);
-      bold(data(['合計', d.cum.total.qty, d.cum.total.sales, d.cum.total.margin, rate(d.cum.total)]));
-      ws.addRow([]);
-      head(['依客戶', '累計出貨量', '累計銷售額', '累計毛利', '毛利率']);
-      d.cum.customers.forEach(r => data([r.name, r.qty, r.sales, r.margin, rate(r)]));
-      ws.addRow([]);
-      head(['依品項', '累計出貨量', '累計銷售額', '累計毛利', '毛利率']);
-      d.cum.products.forEach(r => data([`${r.name}（${r.unit}）`, r.qty, r.sales, r.margin, rate(r)]));
-    } else {
-      bold(ws.addRow(['二、合約期間累計：尚未設定合約期間']));
-    }
-    ws.addRow([]);
-    ws.addRow(['說明：已出貨的單用實際出貨數量；還沒出貨的單用訂購數量預估。毛利＝銷售額 − 採購成本。']);
-    if (d.missingSale.length) ws.addRow([`未設定售價（以 0 計）：${d.missingSale.join('、')}`]);
-    if (d.missingCost.length) ws.addRow([`沒有採購價（以 0 計）：${d.missingCost.join('、')}`]);
+    const h = ws.addRow(['', '出貨量', '銷售額', '毛利', '毛利率']);
+    h.font = { bold: true };
+    h.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; c.border = { bottom: { style: 'thin' } }; });
+    const line = (label, t) => {
+      const r = ws.addRow([label, t.qty, t.sales, t.margin, rate(t)]);
+      r.getCell(2).numFmt = '#,##0'; r.getCell(3).numFmt = '"NT$" #,##0'; r.getCell(4).numFmt = '"NT$" #,##0'; r.getCell(5).numFmt = '0.0%';
+    };
+    line('本週（毛利為預估）', d.week);
+    if (d.cum) line(`合約累計（${d.cum.from} ～ ${d.cum.to}）`, d.cum.total);
+    else ws.addRow(['合約累計：這週在合約起算日之前']);
     const buf = await wb.xlsx.writeBuffer();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
