@@ -88,7 +88,7 @@
           <h2>棧板／籃餘額</h2>
           <button id="palRefresh" class="btn btn-ghost btn-sm">重新整理</button>
         </div>
-        <p class="muted" style="margin-top:0">送出＝已出貨訂單的出貨棧板數、出貨籃數；收回＝訂單上的收回數量＋右側另外登記的收回；餘額＝還在客戶那裡的數量。</p>
+        <p class="muted" style="margin-top:0">送出＝已出貨訂單的出貨棧板數、出貨籃數＋右側自填的推估送出；收回＝訂單上的收回數量＋右側另外登記的收回；餘額＝還在客戶那裡的數量。</p>
         <div id="palList"><p class="muted">載入中…</p></div>
       </section>
       <section class="panel" id="palDetail"><div class="empty">從左側選一位客戶</div></section>
@@ -1172,7 +1172,7 @@ function renderPalDetail(supplierCode, customerCode, history) {
     <h3>登記</h3>
     <div class="grid2">
       <div class="field"><label for="palKind">種類</label><select id="palKind"><option value="棧板">棧板</option><option value="籃">籃子</option></select></div>
-      <div class="field"><label for="palType">類型</label><select id="palType"><option>收回</option><option>調整</option></select></div>
+      <div class="field"><label for="palType">類型</label><select id="palType"><option value="收回">收回</option><option value="送出">送出（自填推估）</option><option value="調整">調整</option></select></div>
       <div class="field"><label for="palDate">日期</label><input type="date" id="palDate" value="${App.today(0)}"></div>
       <div class="field"><label for="palQty" id="palQtyLabel">收回板數</label><input type="number" id="palQty" step="1" inputmode="numeric"></div>
       <div class="field"><label for="palNote" id="palNoteLabel">備註（選填）</label><input id="palNote"></div>
@@ -1185,9 +1185,9 @@ function renderPalDetail(supplierCode, customerCode, history) {
         ${h.id && !h.deleted ? `<button class="btn btn-ghost btn-sm" data-paldel="${App.esc(h.id)}" style="float:right">刪除</button>` : ''}
         ${h.note ? `<pre>${App.esc(h.note)}</pre>` : ''}</li>`).join('') : '<li class="muted">沒有紀錄</li>'}</ul>`;
   const relabel = () => {
-    const adj = $('palType').value === '調整', u = $('palKind').value === '籃' ? '籃' : '板';
-    $('palQtyLabel').textContent = adj ? `調整${u}數（多出填正數，少了填負數）` : `收回${u}數`;
-    $('palNoteLabel').textContent = adj ? '原因（必填，例如盤點差異、破損報廢）' : '備註（選填）';
+    const t = $('palType').value, adj = t === '調整', u = $('palKind').value === '籃' ? '籃' : '板';
+    $('palQtyLabel').textContent = adj ? `調整${u}數（多出填正數，少了填負數）` : t === '送出' ? `送出${u}數（推估）` : `收回${u}數`;
+    $('palNoteLabel').textContent = adj ? '原因（必填，例如盤點差異、破損報廢）' : t === '送出' ? '備註（選填，例如 11 月份推估）' : '備註（選填）';
   };
   $('palType').addEventListener('change', relabel);
   $('palKind').addEventListener('change', relabel);
