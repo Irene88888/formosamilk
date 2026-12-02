@@ -88,7 +88,7 @@
           <h2>棧板／籃餘額</h2>
           <button id="palRefresh" class="btn btn-ghost btn-sm">重新整理</button>
         </div>
-        <p class="muted" style="margin-top:0">送出＝已出貨訂單的出貨棧板數、出貨籃數；收回＝訂單上的收回數量＋右側另外登記的收回；餘額＝還在客戶那裡的數量。</p>
+        <p class="muted" style="margin-top:0">送出＝已出貨訂單的出貨棧板數、出貨籃數＋右側自填的推估送出；收回＝訂單上的收回數量＋右側另外登記的收回；餘額＝還在客戶那裡的數量。</p>
         <div id="palList"><p class="muted">載入中…</p></div>
       </section>
       <section class="panel" id="palDetail"><div class="empty">從左側選一位客戶</div></section>
@@ -1129,13 +1129,15 @@ function renderPalList() {
       ${r.bSent || r.bReturned || r.bAdjust ? `<span class="muted">籃 送出 ${r.bSent}／收回 ${r.bReturned}${r.bAdjust ? `／調整 ${r.bAdjust > 0 ? '+' : ''}${r.bAdjust}` : ''}</span>` : ''}
       ${r.lastReturn ? `<span class="muted">最後收回 <span class="num">${App.esc(r.lastReturn)}</span></span>` : ''}
     </button>`).join('') : '<div class="empty">還沒有任何棧板或籃子紀錄。廠商回報出貨並填寫棧板數、籃數後會出現在這裡。</div>')
-    + `<details style="margin-top:10px"><summary class="muted">登記其他廠商與客戶</summary>
+    + `<details style="margin-top:10px"${PAL.list.length ? '' : ' open'}><summary class="muted">登記其他廠商與客戶（還沒有出貨紀錄也可以先登記收回）</summary>
         <div class="field" style="margin-top:8px"><label for="palSupNew">廠商</label><select id="palSupNew">${S.suppliers.map(x => `<option value="${App.esc(x.code)}">${App.esc(x.name)}</option>`).join('')}</select></div>
-        <div class="field"><label for="palCustNew">客戶代號</label><input id="palCustNew" placeholder="例如 C001"></div>
+        <div class="field"><label for="palCustNew">客戶</label>${custs.length
+          ? `<select id="palCustNew"><option value="">選擇客戶</option>${custs.map(c => `<option value="${App.esc(c.code)}">${App.esc(c.name)}（${App.esc(c.code)}）</option>`).join('')}</select>`
+          : '<input id="palCustNew" placeholder="例如 C001">'}</div>
         <button id="palOpenNew" class="btn btn-sm">開啟</button></details>`;
   $('palOpenNew').addEventListener('click', () => {
     const k = $('palSupNew').value + '|' + $('palCustNew').value.trim().toUpperCase();
-    if (!/\|.+/.test(k)) return App.toast('請填客戶代號', true);
+    if (!/\|.+/.test(k)) return App.toast('請選擇客戶', true);
     PAL.sel = k; renderPalList(); loadPalDetail();
   });
 }
@@ -1160,16 +1162,17 @@ async function loadPalDetail() {
 }
 
 function renderPalDetail(supplierCode, customerCode, history) {
-  const r = PAL.list.find(x => palKey(x) === PAL.sel) || { supplierName: supName(supplierCode), customerName: customerCode, balance: 0, sent: 0, returned: 0, adjust: 0, bBalance: 0 };
+  const c = (S.palCustomers || []).find(x => x.code === customerCode);
+  const r = PAL.list.find(x => palKey(x) === PAL.sel) || { supplierName: supName(supplierCode), customerName: c ? c.name : customerCode, balance: 0, sent: 0, returned: 0, adjust: 0, bBalance: 0 };
   const sign = h => h.type === '收回' ? '−' : h.type === '送出' ? '+' : (h.qty > 0 ? '+' : '−');
   const unit = h => h.kind === '籃' ? '籃' : '板';
   $('palDetail').innerHTML = `
     <div class="ticket-head"><span class="ticket-no">${App.esc(r.customerName)}</span><span class="num" style="font-size:20px;font-weight:700">${r.balance} 板　${r.bBalance || 0} 籃</span></div>
-    <p class="muted" style="margin:2px 0 0">${App.esc(r.supplierName)} 的棧板、籃子目前在這位客戶那裡的數量</p>
+    <p class="muted" style="margin:2px 0 0">${App.esc(r.supplierName)} 的棧板、籃子目前在這位客戶那裡的數量${r.balance < 0 || r.bBalance < 0 ? '（負數＝收回比帳上的出貨多，補登出貨棧板／籃數後會回正）' : ''}</p>
     <h3>登記</h3>
     <div class="grid2">
       <div class="field"><label for="palKind">種類</label><select id="palKind"><option value="棧板">棧板</option><option value="籃">籃子</option></select></div>
-      <div class="field"><label for="palType">類型</label><select id="palType"><option>收回</option><option>調整</option></select></div>
+      <div class="field"><label for="palType">類型</label><select id="palType"><option value="收回">收回</option><option value="送出">送出（自填推估）</option><option value="調整">調整</option></select></div>
       <div class="field"><label for="palDate">日期</label><input type="date" id="palDate" value="${App.today(0)}"></div>
       <div class="field"><label for="palQty" id="palQtyLabel">收回板數</label><input type="number" id="palQty" step="1" inputmode="numeric"></div>
       <div class="field"><label for="palNote" id="palNoteLabel">備註（選填）</label><input id="palNote"></div>
@@ -1182,9 +1185,9 @@ function renderPalDetail(supplierCode, customerCode, history) {
         ${h.id && !h.deleted ? `<button class="btn btn-ghost btn-sm" data-paldel="${App.esc(h.id)}" style="float:right">刪除</button>` : ''}
         ${h.note ? `<pre>${App.esc(h.note)}</pre>` : ''}</li>`).join('') : '<li class="muted">沒有紀錄</li>'}</ul>`;
   const relabel = () => {
-    const adj = $('palType').value === '調整', u = $('palKind').value === '籃' ? '籃' : '板';
-    $('palQtyLabel').textContent = adj ? `調整${u}數（多出填正數，少了填負數）` : `收回${u}數`;
-    $('palNoteLabel').textContent = adj ? '原因（必填，例如盤點差異、破損報廢）' : '備註（選填）';
+    const t = $('palType').value, adj = t === '調整', u = $('palKind').value === '籃' ? '籃' : '板';
+    $('palQtyLabel').textContent = adj ? `調整${u}數（多出填正數，少了填負數）` : t === '送出' ? `送出${u}數（推估）` : `收回${u}數`;
+    $('palNoteLabel').textContent = adj ? '原因（必填，例如盤點差異、破損報廢）' : t === '送出' ? '備註（選填，例如 11 月份推估）' : '備註（選填）';
   };
   $('palType').addEventListener('change', relabel);
   $('palKind').addEventListener('change', relabel);
