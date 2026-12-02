@@ -196,13 +196,13 @@ async function renderPallets() {
       ${r.bSent || r.bReturned || r.bAdjust ? `<p class="muted" style="margin:2px 0 0">籃子 送出 ${r.bSent}，收回 ${r.bReturned}${r.bAdjust ? `，調整 ${r.bAdjust > 0 ? '+' : ''}${r.bAdjust}` : ''}</p>` : ''}
       ${palOpen === r.customerCode ? `
         <div class="grid2" style="margin-top:10px">
-          <div class="field"><label for="prKind">種類</label><select id="prKind">${r.balance > 0 ? '<option value="棧板">棧板</option>' : ''}${r.bBalance > 0 ? '<option value="籃">籃子</option>' : ''}</select></div>
+          <div class="field"><label for="prKind">種類</label><select id="prKind"><option value="棧板">棧板</option><option value="籃">籃子</option></select></div>
           <div class="field"><label for="prQty">收回數量</label><input type="number" id="prQty" min="1" step="1" inputmode="numeric"></div>
           <div class="field"><label for="prDate">收回日期</label><input type="date" id="prDate" value="${App.today(0)}"></div>
         </div>
         <div class="field"><label for="prNote">備註（選填）</label><input id="prNote"></div>
         <div class="actions"><button class="btn btn-primary" data-prsave="${App.esc(r.customerCode)}">確認收回</button><button class="btn btn-ghost" data-prcancel="1">取消</button></div>`
-      : (r.balance > 0 || r.bBalance > 0 ? `<div class="actions"><button class="btn btn-sm" data-pr="${App.esc(r.customerCode)}">登記收回</button></div>` : '')}
+      : `<div class="actions"><button class="btn btn-sm" data-pr="${App.esc(r.customerCode)}">登記收回</button></div>`}
     </article>`).join('') : '<div class="empty">目前沒有棧板或籃子在客戶那裡。</div>');
 }
 
