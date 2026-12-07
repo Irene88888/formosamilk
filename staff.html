@@ -1150,7 +1150,10 @@ $('palList').addEventListener('click', e => {
   loadPalDetail();
   if (window.innerWidth < 900) $('palDetail').scrollIntoView({ behavior: 'smooth' });
 });
-$('palRefresh').addEventListener('click', () => App.busy($('palRefresh'), '載入中…', loadPallets));
+$('palRefresh').addEventListener('click', () => App.busy($('palRefresh'), '載入中…', async () => {
+  try { S.orders = (await App.call('a_init')).orders; } catch (e) { /* 訂單沒更新到也照樣顯示棧板帳 */ }
+  await loadPallets();
+}));
 
 async function loadPalDetail() {
   const [supplierCode, customerCode] = PAL.sel.split('|');
@@ -1161,6 +1164,59 @@ async function loadPalDetail() {
   } catch (e) { $('palDetail').innerHTML = `<p class="muted">${App.esc(e.message)}</p>`; }
 }
 
+/* 累積明細表：已出貨訂單一列一張單，收回／推估送出／調整另外成列，依日期排，逐列累積籃數、棧板數（和左側餘額算法相同） */
+function palLedgerHtml(supplierCode, customerCode, history) {
+  const slash = d => String(d || '').slice(0, 10).replace(/-/g, '/').replace(/\/0(\d)/g, '/$1');
+  const n = v => v === '' || v === null || v === undefined ? null : Number(v);
+  const rows = [];
+  S.orders.filter(o => o.status === '已出貨' && o.supplierCode === supplierCode && o.customerCode === customerCode).forEach(o => {
+    const ship = o.ship || {}, date = ship.date || o.deliveryDate || '';
+    const units = [...new Set((o.lines || []).map(l => l.unit).filter(Boolean))];
+    const shipped = (ship.lines || []).map(l => l.qty);
+    rows.push({ date, order: 0, cells: {
+      created: slash(o.createdAt), qty: (o.lines || []).reduce((t, l) => t + (Number(l.qty) || 0), 0), unit: units.join('／'),
+      need: slash(o.deliveryDate), po: o.poNo || '', status: o.status,
+      shipped: shipped.length && shipped.every(q => q !== null && q !== undefined && q !== '') ? shipped.reduce((t, q) => t + Number(q), 0) : '' },
+      b: n(o.baskets), p: n(o.pallets) });
+    if (n(o.returned) || n(o.basketsBack)) rows.push({ date, order: 1, type: '收回', note: (o.poNo || '') + ' 隨貨收回', b: n(o.basketsBack) ? -n(o.basketsBack) : null, p: n(o.returned) ? -n(o.returned) : null });
+  });
+  // 棧板帳：同一天、同類型的棧板和籃子合成一列
+  const grp = {};
+  history.filter(h => h.id && !h.deleted).forEach(h => {
+    const k = h.date + '|' + h.type;
+    const r = grp[k] || (grp[k] = { date: h.date, order: h.type === '送出' ? 0.5 : 1, type: h.type === '送出' ? '推估送出' : h.type, note: [], b: null, p: null });
+    const q = h.type === '收回' ? -Math.abs(Number(h.qty) || 0) : Number(h.qty) || 0;
+    if (h.kind === '籃') r.b = (r.b || 0) + q; else r.p = (r.p || 0) + q;
+    if (h.note && h.note !== '推估') r.note.push(h.note);
+  });
+  Object.values(grp).forEach(r => { r.note = r.note.join('；'); rows.push(r); });
+  if (!rows.length) return '<p class="muted">還沒有已出貨訂單或收回紀錄。</p>';
+  rows.sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.order - b.order);
+  let cb = 0, cp = 0;
+  const fmt = v => v === null ? '' : v.toLocaleString('zh-TW');
+  const neg = v => v !== null && v < 0 ? ' class="r num neg"' : ' class="r num"';
+  const body = rows.map(r => {
+    cb += r.b || 0; cp += r.p || 0;
+    const tail = `<td${neg(r.b)}>${fmt(r.b)}</td><td class="r num cum${cb < 0 ? ' neg' : ''}">${r.b === null ? '' : fmt(cb)}</td>`
+      + `<td${neg(r.p)}>${fmt(r.p)}</td><td class="r num cum${cp < 0 ? ' neg' : ''}">${r.p === null ? '' : fmt(cp)}</td>`;
+    if (r.cells) {
+      const c = r.cells;
+      return `<tr><td class="num">${App.esc(c.created)}</td><td class="r num">${fmt(c.qty)}</td><td>${App.esc(c.unit)}</td><td class="num">${App.esc(c.need)}</td>
+        <td>${App.esc(c.po)}</td><td>${App.esc(c.status)}</td><td class="r num">${c.shipped === '' ? '<span class="muted">未回報</span>' : fmt(c.shipped)}</td>${tail}</tr>`;
+    }
+    return `<tr class="ledger-${r.type === '收回' ? 'back' : 'other'}"><td></td><td></td><td></td><td class="num">${App.esc(slash(r.date))}</td>
+      <td>${App.esc(r.note)}</td><td>${App.esc(r.type)}</td><td></td>${tail}</tr>`;
+  }).join('');
+  const last = slash(rows[rows.length - 1].date).replace(/^\d{4}\//, '');
+  return `<div class="table-wrap"><table class="dash-table ledger">
+    <tr><th>訂購日期</th><th class="r">訂購數量</th><th>單位</th><th>需求到貨日期</th><th>備註</th><th>公司確認</th><th class="r">實際出貨數</th>
+      <th class="r">出貨籃數</th><th class="r cum">累積籃數</th><th class="r">出貨棧板數</th><th class="r cum">累積棧板</th></tr>
+    ${body}
+    <tr class="ledger-total"><td colspan="7" class="r">${App.esc(last)} 待收回：</td><td></td><td class="r num">${fmt(cb)} 籃</td><td></td><td class="r num">${fmt(cp)} 板</td></tr>
+  </table></div>
+  <p class="muted" style="margin-top:0">出貨籃數、棧板數空白＝還沒填；累積數和上方餘額算法一樣（含「推估送出」與「調整」）。</p>`;
+}
+
 function renderPalDetail(supplierCode, customerCode, history) {
   const c = (S.palCustomers || []).find(x => x.code === customerCode);
   const r = PAL.list.find(x => palKey(x) === PAL.sel) || { supplierName: supName(supplierCode), customerName: c ? c.name : customerCode, balance: 0, sent: 0, returned: 0, adjust: 0, bBalance: 0 };
@@ -1169,6 +1225,8 @@ function renderPalDetail(supplierCode, customerCode, history) {
   $('palDetail').innerHTML = `
     <div class="ticket-head"><span class="ticket-no">${App.esc(r.customerName)}</span><span class="num" style="font-size:20px;font-weight:700">${r.balance} 板　${r.bBalance || 0} 籃</span></div>
     <p class="muted" style="margin:2px 0 0">${App.esc(r.supplierName)} 的棧板、籃子目前在這位客戶那裡的數量${r.balance < 0 || r.bBalance < 0 ? '（負數＝收回比帳上的出貨多，補登出貨棧板／籃數後會回正）' : ''}</p>
+    <h3>累積明細 <span class="muted">（依日期排列；紅字＝收回）</span></h3>
+    ${palLedgerHtml(supplierCode, customerCode, history)}
     <h3>登記</h3>
     <div class="grid2">
       <div class="field"><label for="palKind">種類</label><select id="palKind"><option value="棧板">棧板</option><option value="籃">籃子</option></select></div>

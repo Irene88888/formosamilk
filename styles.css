@@ -202,3 +202,11 @@ input:disabled, select:disabled { opacity: .65; }
 .bar-row { display: grid; grid-template-columns: 70px 1fr auto; gap: 10px; align-items: center; font-size: 14px; }
 .bar { height: 10px; background: var(--done-bg); border-radius: 5px; overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--sea); border-radius: 5px; }
+
+/* 棧板／籃累積明細表 */
+.ledger td.cum, .ledger th.cum { background: var(--stop-bg); font-weight: 600; }
+.ledger .neg { color: #D32F2F; }
+.ledger tr.ledger-back td { color: #D32F2F; font-weight: 600; }
+.ledger tr.ledger-other td { color: var(--sent); }
+.ledger tr.ledger-total td { background: #FFF59D; color: #16323F; font-weight: 700; font-size: 15px; border-top: 2px solid var(--ink); }
+@media (prefers-color-scheme: dark) { .ledger .neg, .ledger tr.ledger-back td { color: #FF8A80; } .ledger td.cum, .ledger th.cum { background: #3A2A26; } }
