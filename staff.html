@@ -576,7 +576,7 @@ function renderNewOrder() {
       </div>
       <div class="field">
         <label for="nDate">交期</label>
-        <input type="date" id="nDate" value="${App.today(2)}" min="${App.today(2)}">
+        <input type="date" id="nDate" value="${App.today(2)}" min="${App.today(S.me.isAdmin ? 1 : 2)}">${S.me.isAdmin ? '<p class="muted" style="margin:4px 0 0;font-size:13px">系統管理員可選到明天；已過自動下單時間的訂單會立刻發給廠商。</p>' : ''}
       </div>
     </div>
     <div class="field">
