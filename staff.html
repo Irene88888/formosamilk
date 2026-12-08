@@ -17,6 +17,7 @@
         <button class="btn btn-sm tab" data-mode="orders" aria-selected="true">訂單</button>
         <button class="btn btn-sm tab" data-mode="sheet" aria-selected="false" id="sheetTab" hidden>廠商訂貨表</button>
         <button class="btn btn-sm tab" data-mode="pallet" aria-selected="false">棧板／籃</button>
+        <button class="btn btn-sm tab" data-mode="returns" aria-selected="false">退貨</button>
         <button class="btn btn-sm tab" data-mode="dash" aria-selected="false" id="dashTab" hidden>儀表板</button>
         <button class="btn btn-sm tab" data-mode="products" aria-selected="false" id="prodTab" hidden>品項</button>
         <button class="btn btn-sm tab" data-mode="accounts" aria-selected="false" id="accTab" hidden>帳號管理</button>
@@ -93,6 +94,18 @@
       </section>
       <section class="panel" id="palDetail"><div class="empty">從左側選一位客戶</div></section>
     </div>
+  </div>
+
+  <!-- 退貨 -->
+  <div id="returnsView" hidden>
+    <section class="panel">
+      <div class="section-head">
+        <h2>退貨紀錄</h2>
+        <button id="retRefresh" class="btn btn-ghost btn-sm">重新整理</button>
+      </div>
+      <p class="muted">要登記退貨，請到「訂單」找那張已出貨的訂單，在訂單下方的「退貨」區塊登記。退貨算在退貨日期那一週，從出貨量和銷售額扣掉；勾「廠商負擔」的，進貨成本也一起扣。</p>
+      <div id="retList"><p class="muted">載入中…</p></div>
+    </section>
   </div>
 
   <!-- 廠商訂貨表 -->
@@ -232,11 +245,13 @@ function setMode(mode, force) {
   $('accountsView').hidden = mode !== 'accounts';
   $('sheetView').hidden = mode !== 'sheet';
   $('palletView').hidden = mode !== 'pallet';
+  $('returnsView').hidden = mode !== 'returns';
   $('dashView').hidden = mode !== 'dash';
   $('productsView').hidden = mode !== 'products';
   if (mode === 'orders') renderAll();
   else if (mode === 'sheet') renderSheetForm();
   else if (mode === 'pallet') loadPallets();
+  else if (mode === 'returns') loadReturns();
   else if (mode === 'dash') { if (DASH.mode === 'weekly') loadWeekly(); else loadDash(); }
   else if (mode === 'products') loadProducts();
   else loadAccounts();
@@ -374,6 +389,7 @@ function renderDetail() {
     ${notice}
     ${editable && S.me.canEdit ? editForm(o) : readonly(o)}
     ${shipBlock(o.ship, o)}
+    ${returnBlock(o)}
     <div class="actions">${actionButtons(o)}</div>
     ${msgBlock(o)}
     <h3>處理紀錄</h3>
@@ -381,6 +397,7 @@ function renderDetail() {
 
   if (editable && S.me.canEdit) bindEditForm(o);
   bindActions(o);
+  bindReturn(o);
   loadLog(o.id);
 }
 
@@ -413,6 +430,79 @@ function shipBlock(ship, o) {
       ? `訂 ${l.ordered}，尚未回報` : l.qty !== l.ordered ? `訂 ${l.ordered}，<strong>實出 ${l.qty}</strong>` : `${l.qty}`} ${App.esc(l.unit)}</span></li>`).join('')}</ul>
     ${ship.note ? `<p class="note">備註：${App.esc(ship.note)}</p>` : ''}`;
 }
+
+/* ───── 退貨（已出貨的訂單） ───── */
+const retLeft = o => {
+  const left = {};
+  (o.ship ? o.ship.lines : []).forEach(l => {
+    const shipped = l.qty === null || l.qty === undefined ? Number(l.ordered) || 0 : Number(l.qty) || 0;
+    const done = (o.returns || []).filter(r => r.sku === l.sku).reduce((t, r) => t + r.qty, 0);
+    left[l.sku] = { name: l.name, unit: l.unit, shipped, done, left: shipped - done };
+  });
+  return left;
+};
+
+function returnBlock(o) {
+  if (o.status !== '已出貨') return '';
+  const rs = o.returns || [];
+  const left = retLeft(o);
+  const opts = Object.keys(left).filter(k => left[k].left > 0);
+  return `
+    <h3>退貨</h3>
+    ${rs.length ? `<ul class="items">${rs.map(r => `<li><span><span class="num">${App.esc(r.date)}</span>　${App.esc(r.name)}
+      <span class="muted">（${r.supplierBears ? '廠商負擔' : '公司吸收'}；${App.esc(r.reason)}；${App.esc(r.by)}）</span></span>
+      <span class="num">退 ${qtyFmt(r.qty)} ${App.esc(r.unit)}${S.me.canReturn ? ` <button class="btn btn-ghost btn-sm" data-retdel="${App.esc(r.id)}">刪除</button>` : ''}</span></li>`).join('')}</ul>`
+      : '<p class="muted">這張單沒有退貨。</p>'}
+    ${S.me.canReturn ? (opts.length ? `
+    <div class="grid2">
+      <div class="field"><label for="retSku">退貨品項</label><select id="retSku">${opts.map(k => `<option value="${App.esc(k)}">${App.esc(left[k].name)}（出貨 ${qtyFmt(left[k].shipped)}${left[k].done ? `，已退 ${qtyFmt(left[k].done)}` : ''} ${App.esc(left[k].unit)}）</option>`).join('')}</select></div>
+      <div class="field"><label for="retQty">退貨數量</label><input id="retQty" type="number" min="1" step="any" inputmode="decimal"></div>
+      <div class="field"><label for="retDate">退貨日期</label><input id="retDate" type="date" value="${App.today(0)}" min="${App.esc(o.ship ? o.ship.date : '')}" max="${App.today(0)}"></div>
+      <div class="field"><label for="retReason">原因</label><input id="retReason" placeholder="例如：破損、過期、客戶訂錯"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="retBears"> 廠商負擔（例如品質問題，廠商會退款或折讓；勾了進貨成本也一起扣）</label>
+    <div class="actions"><button id="retAddBtn" class="btn btn-sm">登記退貨</button></div>`
+      : '<p class="muted">這張單的品項都已全數退貨。</p>') : ''}`;
+}
+
+function bindReturn(o) {
+  const add = $('retAddBtn');
+  if (add) add.addEventListener('click', () => {
+    const sku = $('retSku').value, l = retLeft(o)[sku] || {};
+    const qty = $('retQty').value;
+    if (!(Number(qty) > 0)) return App.toast('請填退貨數量', true);
+    if (!$('retReason').value.trim()) return App.toast('請填退貨原因', true);
+    if (!confirm(`登記退貨：${l.name} ${qty} ${l.unit}（${$('retBears').checked ? '廠商負擔' : '公司吸收'}）？會寄 Email 通知。`)) return;
+    doAction(add, '登記中…', () => App.call('a_returnAdd', { orderId: o.id, sku, qty, date: $('retDate').value, reason: $('retReason').value, supplierBears: $('retBears').checked }), () => '已登記退貨');
+  });
+  $('detail').querySelectorAll('[data-retdel]').forEach(btn => btn.addEventListener('click', () => {
+    if (!confirm('刪除這筆退貨？（會保留刪除記號，報告不再扣這筆）')) return;
+    doAction(btn, '…', () => App.call('a_returnDelete', { id: btn.dataset.retdel }), () => '已刪除退貨');
+  }));
+}
+
+async function loadReturns() {
+  $('retList').innerHTML = '<p class="muted">載入中…</p>';
+  try {
+    const d = await App.call('a_returns');
+    const row = (cells, head) => `<tr>${cells.map(x => head ? `<th>${x}</th>` : `<td>${x}</td>`).join('')}</tr>`;
+    $('retList').innerHTML = d.returns.length ? `<div class="table-wrap"><table class="dash-table">
+      ${row(['退貨日期', '客戶', '訂單', '品項', '數量', '成本', '原因', '登記人'], true)}
+      ${d.returns.map(r => `<tr><td class="num">${App.esc(r.date)}</td><td>${App.esc(r.customerName)}</td>
+        <td><a href="#" data-retorder="${App.esc(r.orderId)}">${App.esc(r.orderId)}</a></td><td>${App.esc(r.name)}</td>
+        <td class="num">${qtyFmt(r.qty)} ${App.esc(r.unit)}</td><td>${r.supplierBears ? '廠商負擔' : '公司吸收'}</td>
+        <td style="white-space:normal">${App.esc(r.reason)}</td><td>${App.esc(r.by)}</td></tr>`).join('')}
+    </table></div>` : '<p class="muted">還沒有退貨紀錄。</p>';
+  } catch (e) { $('retList').innerHTML = `<p class="muted">${App.esc(e.message)}</p>`; }
+}
+$('retRefresh').addEventListener('click', loadReturns);
+$('retList').addEventListener('click', e => {
+  const a = e.target.closest('[data-retorder]');
+  if (!a) return;
+  e.preventDefault();
+  S.creating = false; S.selected = a.dataset.retorder; S.tab = '全部';
+  setMode('orders');
+});
 
 function readonly(o) {
   return `
@@ -1268,7 +1358,9 @@ function renderWeekly(d) {
   const w = d.week, c = d.cum;
   const kpi = (label, value, sub) => `<div class="kpi"><div class="kpi-label">${label}</div><div class="kpi-value num">${value}</div>${sub ? `<div class="kpi-sub">${sub}</div>` : ''}</div>`;
   const row = (cells, head) => `<tr>${cells.map((x, i) => head ? `<th${i ? ' class="r"' : ''}>${x}</th>` : `<td${i ? ' class="r num"' : ''}>${x}</td>`).join('')}</tr>`;
-  const est = t => t.estQty ? `含未出貨預估 ${qtyFmt(t.estQty)}` : '';
+  const est = t => [t.estQty ? `含未出貨預估 ${qtyFmt(t.estQty)}` : '', t.retQty ? `已扣退貨 ${qtyFmt(t.retQty)}` : ''].filter(Boolean).join('，');
+  const retSub = t => t.retQty ? `已扣退貨 ${money(t.retSales)}` : '';
+  const rets = d.returns || [];
   const warn = [];
   if (d.missingSale.length) warn.push(`「${d.missingSale.map(App.esc).join('、')}」還沒設定售價，銷售額以 0 計算。`);
   if (d.missingCost.length) warn.push(`「${d.missingCost.map(App.esc).join('、')}」沒有採購價，成本以 0 計算。`);
@@ -1279,10 +1371,12 @@ function renderWeekly(d) {
     <h3>報告週 <span class="muted">${App.esc(d.from)}（日）～ ${App.esc(d.to)}（六），依出貨日</span></h3>
     <div class="kpis">
       ${kpi('本週出貨量', qtyFmt(w.qty), est(w))}
-      ${kpi('本週銷售額', money(w.sales))}
+      ${kpi('本週銷售額', money(w.sales), retSub(w))}
       ${kpi('本週預估毛利', money(w.margin), '毛利率 ' + pct(w.margin, w.sales))}
     </div>
     ${tbl(['出貨日', '出貨量', '銷售額', '預估毛利'], d.days.map(x => row([`${md(x.date)}（${wkDay(x.date)}）`, qtyFmt(x.qty) + (x.estQty ? '<span class="muted">（預估）</span>' : ''), money(x.sales), money(x.margin)])), '')}
+    ${rets.length ? `<h3>本週退貨 <span class="muted">（已從上面的數字扣掉）</span></h3>
+    ${tbl(['退貨日', '客戶', '品項', '數量', '成本'], rets.map(r => row([`${md(r.date)}（${wkDay(r.date)}）`, App.esc(r.customerName), App.esc(r.name), `${qtyFmt(r.qty)} ${App.esc(r.unit)}`, r.supplierBears ? '廠商負擔' : '公司吸收'])), '')}` : ''}
     <h3>本週依客戶</h3>
     ${tbl(['客戶', '出貨量', '銷售額', '預估毛利'], d.customers.map(r => row([App.esc(r.name), qtyFmt(r.qty), money(r.sales), money(r.margin)])), '本週沒有出貨')}
     <h3>本週依品項</h3>
@@ -1290,12 +1384,12 @@ function renderWeekly(d) {
     <h3>合約期間累計 ${c ? `<span class="muted">${App.esc(c.from)} ～ ${App.esc(c.to)}${ct.to ? `（合約到 ${App.esc(ct.to)}）` : ''}</span>` : ''}</h3>
     ${c ? `<div class="kpis">
       ${kpi('累計出貨量', qtyFmt(c.total.qty), est(c.total))}
-      ${kpi('累計銷售額', money(c.total.sales))}
+      ${kpi('累計銷售額', money(c.total.sales), retSub(c.total))}
       ${kpi('累計毛利', money(c.total.margin), '毛利率 ' + pct(c.total.margin, c.total.sales))}
     </div>
     ${tbl(['客戶', '累計出貨量', '累計銷售額', '累計毛利'], c.customers.map(r => row([App.esc(r.name), qtyFmt(r.qty), money(r.sales), money(r.margin)])), '沒有資料')}`
     : `<p class="muted">這週在合約起算日（${App.esc(ct.from || "—")}）之前，沒有累計資料。</p>`}
-    <p class="muted">已出貨的單用實際出貨數量；還沒出貨的單用訂購數量預估。毛利＝銷售額 − 採購成本。累計算到這週六（合約已結束就算到結束日）。</p>`;
+    <p class="muted">已出貨的單用實際出貨數量；還沒出貨的單用訂購數量預估。毛利＝銷售額 − 採購成本。累計算到這週六（合約已結束就算到結束日）。退貨算在退貨日期那一週，從出貨量、銷售額扣掉；廠商負擔的退貨也扣掉成本，公司吸收的成本照算。</p>`;
 }
 
 $('wkExport').addEventListener('click', () => App.busy($('wkExport'), '匯出中…', async () => {
@@ -1344,6 +1438,7 @@ function renderDash(d) {
       ${kpi('進貨成本', money(sh.cost))}
       ${kpi('毛利金額', money(sh.margin), '毛利率 ' + pct(sh.margin, sh.sales))}
     </div>
+    ${d.total.returns && d.total.returns.qty ? `<p class="muted">已扣掉期間內（依退貨日期）的退貨 ${qtyFmt(d.total.returns.qty)}，銷售額 ${money(d.total.returns.sales)}。</p>` : ''}
     ${op.qty ? `<p class="muted">另有未出貨訂單（依訂購數量預估）：銷售額 ${money(op.sales)}，成本 ${money(op.cost)}，毛利 ${money(op.margin)}。</p>` : ''}
     <h3>B. 訂貨量 <span class="muted">（期間內未取消的訂單 ${d.total.orders} 張）</span></h3>
     <div class="kpis">
