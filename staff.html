@@ -1382,21 +1382,23 @@ function renderWeekly(d) {
     ${tbl(['客戶', '出貨量', '銷售額', '預估毛利'], d.customers.map(r => row([App.esc(r.name), qtyFmt(r.qty), money(r.sales), money(r.margin)])), '本週沒有出貨')}
     <h3>本週依品項</h3>
     ${tbl(['品項', '出貨量', '銷售額', '預估毛利'], d.products.map(r => row([App.esc(r.name), qtyFmt(r.qty) + ' ' + App.esc(r.unit), money(r.sales), money(r.margin)])), '本週沒有出貨')}
-    ${d.month ? `<h3>${monthLabel(d.month.from)}累計 <span class="muted">${App.esc(d.month.from)} ～ ${App.esc(d.month.to)}</span></h3>
+    ${d.month ? `<h3>${monthLabel(d.month.month || d.month.from)}累計 <span class="muted">${App.esc(d.month.from)} ～ ${App.esc(d.month.to)}</span></h3>
     <div class="kpis">
       ${kpi('當月累計出貨量', qtyFmt(d.month.total.qty), est(d.month.total))}
       ${kpi('當月累計銷售額', money(d.month.total.sales), retSub(d.month.total))}
       ${kpi('當月累計毛利', money(d.month.total.margin), '毛利率 ' + pct(d.month.total.margin, d.month.total.sales))}
-    </div>` : ''}
+    </div>
+    ${d.month.weeks ? tbl(['週（二～一）', '出貨量', '銷售額', '預估毛利'], d.month.weeks.map(x => row([`${md(x.from)} ～ ${md(x.to)}${x.from === d.from ? '（本週）' : ''}`, qtyFmt(x.qty), money(x.sales), money(x.margin)])), '') : ''}` : ''}
     <h3>合約期間累計 ${c ? `<span class="muted">${App.esc(c.from)} ～ ${App.esc(c.to)}${ct.to ? `（合約到 ${App.esc(ct.to)}）` : ''}</span>` : ''}</h3>
     ${c ? `<div class="kpis">
       ${kpi('累計出貨量', qtyFmt(c.total.qty), est(c.total))}
       ${kpi('累計銷售額', money(c.total.sales), retSub(c.total))}
       ${kpi('累計毛利', money(c.total.margin), '毛利率 ' + pct(c.total.margin, c.total.sales))}
     </div>
+    ${c.months ? tbl(['月份', '出貨量', '銷售額', '預估毛利'], c.months.map(x => row([`${monthLabel(x.month)}累計`, qtyFmt(x.qty), money(x.sales), money(x.margin)])), '') : ''}
     ${tbl(['客戶', '累計出貨量', '累計銷售額', '累計毛利'], c.customers.map(r => row([App.esc(r.name), qtyFmt(r.qty), money(r.sales), money(r.margin)])), '沒有資料')}`
     : `<p class="muted">這週在合約起算日（${App.esc(ct.from || "—")}）之前，沒有累計資料。</p>`}
-    <p class="muted">已出貨的單用實際出貨數量；還沒出貨的單用訂購數量預估。毛利＝銷售額 − 採購成本。當月累計＝這週一所在月份的 1 號到這週一；合約累計算到這週一（合約已結束就算到結束日）。退貨算在退貨日期那一週，從出貨量、銷售額扣掉；廠商負擔的退貨也扣掉成本，公司吸收的成本照算。</p>`;
+    <p class="muted">已出貨的單用實際出貨數量；還沒出貨的單用訂購數量預估。毛利＝銷售額 − 採購成本。一週算在週一那天所在的月份，當月累計＝這個月的各週加總，算到這週一；合約累計算到這週一（合約已結束就算到結束日）。退貨算在退貨日期那一週，從出貨量、銷售額扣掉；廠商負擔的退貨也扣掉成本，公司吸收的成本照算。</p>`;
 }
 
 $('wkExport').addEventListener('click', () => App.busy($('wkExport'), '匯出中…', async () => {
@@ -1406,24 +1408,41 @@ $('wkExport').addEventListener('click', () => App.busy($('wkExport'), '匯出中
     if (!window.ExcelJS) throw new Error('Excel 元件載入失敗，請重新整理頁面');
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('每週報告');
-    ws.columns = [{ width: 34 }, { width: 14 }, { width: 18 }, { width: 18 }];
+    ws.columns = [{ width: 28 }, { width: 14 }, { width: 16 }, { width: 16 }];
     ws.addRow([`每週報告　${d.from}（二）～ ${d.to}（一）`]).font = { bold: true, size: 14 };
-    ws.addRow([]);
-    const thin = { style: 'thin' }, box = { top: thin, left: thin, bottom: thin, right: thin };
-    const h = ws.addRow(['', '出貨量', '銷售額', '毛利']);
-    h.font = { bold: true };
-    h.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; c.border = box; });
-    [2, 3, 4].forEach(i => { h.getCell(i).alignment = { horizontal: 'center' }; });
-    const line = (label, t, bold) => {
-      const r = ws.addRow([label, t ? t.qty : '', t ? t.sales : '', t ? t.margin : '']);
-      r.getCell(2).numFmt = '#,##0'; r.getCell(3).numFmt = '"NT$" #,##0'; r.getCell(4).numFmt = '"NT$" #,##0';
-      r.getCell(1).alignment = { horizontal: 'center' }; r.getCell(2).alignment = { horizontal: 'center' };
-      for (let i = 1; i <= 4; i++) r.getCell(i).border = box;
-      if (bold) r.font = { bold: true };
+    const thin = { style: 'thin' }, med = { style: 'medium' }, dbl = { style: 'double' };
+    const fill = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+    // 一個表格：標題列（灰底）＋明細列＋最後的累計列（上面雙線、底色），外框粗線
+    const block = (title, rows, total) => {
+      ws.addRow([]);
+      const all = rows.concat([total]);
+      const h = ws.addRow([title, '出貨量', '銷售額', '預估毛利']);
+      h.font = { bold: true };
+      h.eachCell((c, i) => { c.fill = fill('FFEFEFEF'); c.alignment = { horizontal: 'center' }; c.border = { top: med, bottom: med, left: i === 1 ? med : thin, right: i === 4 ? med : thin }; });
+      all.forEach((x, n) => {
+        const t = x.t, last = n === all.length - 1, beforeLast = n === all.length - 2;
+        const r = ws.addRow([x.label, t ? t.qty : '', t ? t.sales : '', t ? t.margin : '']);
+        r.getCell(2).numFmt = '#,##0'; r.getCell(3).numFmt = '"NT$" #,##0'; r.getCell(4).numFmt = '"NT$" #,##0';
+        r.getCell(1).alignment = { horizontal: 'center' }; r.getCell(2).alignment = { horizontal: 'center' };
+        for (let i = 1; i <= 4; i++) {
+          const c = r.getCell(i);
+          c.border = { top: thin, bottom: last ? med : beforeLast ? dbl : thin, left: i === 1 ? med : thin, right: i === 4 ? med : thin };
+          if (x.fill) c.fill = fill(x.fill);
+        }
+        if (x.bold) r.font = { bold: true };
+      });
     };
-    line(`${d.from} ～ ${d.to}`, d.week);
-    if (d.month) line(`${monthLabel(d.month.from)}累計`, d.month.total);
-    line('合約期間累計', d.cum && d.cum.total, true);
+    const m = d.month;
+    if (m) {
+      const weeks = (m.weeks || [{ from: d.from, to: d.to, qty: d.week.qty, sales: d.week.sales, margin: d.week.margin }])
+        .map(w => w.from === d.from ? { label: `${w.from} ～ ${w.to}`, t: w, bold: true, fill: 'FFFFFF00' } : { label: `${w.from} ～ ${w.to}`, t: w });
+      const ym = m.month || m.from.slice(0, 7);
+      block(`${ym.slice(0, 4)}/${Number(ym.slice(5, 7))}月`, weeks, { label: `${monthLabel(ym)}累計`, t: m.total, fill: 'FFDDEBF7' });
+    } else {
+      block('本週', [], { label: `${d.from} ～ ${d.to}`, t: d.week, bold: true, fill: 'FFFFFF00' });
+    }
+    const months = d.cum && d.cum.months ? d.cum.months.map(x => ({ label: `${monthLabel(x.month)}累計`, t: x })) : [];
+    block('合約期間', months, { label: '合約期間累計', t: d.cum && d.cum.total, bold: true, fill: 'FFFCE4D6' });
     const buf = await wb.xlsx.writeBuffer();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
