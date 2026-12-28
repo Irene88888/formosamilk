@@ -666,7 +666,8 @@ function renderNewOrder() {
       </div>
       <div class="field">
         <label for="nDate">交期</label>
-        <input type="date" id="nDate" value="${App.today(2)}" min="${App.today(S.me.isAdmin ? 1 : 2)}">${S.me.isAdmin ? '<p class="muted" style="margin:4px 0 0;font-size:13px">系統管理員可選到明天；已過自動下單時間的訂單會立刻發給廠商。</p>' : ''}
+        <input type="date" id="nDate" value="${App.today(2)}" min="${S.backfill ? S.backfill.from : App.today(S.me.isAdmin ? 1 : 2)}">${S.me.isAdmin ? '<p class="muted" style="margin:4px 0 0;font-size:13px">系統管理員可選到明天；已過自動下單時間的訂單會立刻發給廠商。</p>' : ''}
+        ${S.backfill ? `<p class="flag" style="margin:4px 0 0;font-size:13px">補單開放到 ${App.esc(S.backfill.until)}：可選 ${App.esc(S.backfill.from)} 之後、今天以前的交期。補單會直接記為「已出貨」，不會通知廠商，也不需放行。</p>` : ''}
       </div>
     </div>
     <div class="field">
@@ -711,6 +712,12 @@ function renderNewOrder() {
   $('nCancel').addEventListener('click', () => { S.creating = false; S.dirty = false; renderDetail(); });
   $('nSave').addEventListener('click', async () => {
     if (!$('nCust').value) return App.toast('請選擇客戶', true);
+    const day = $('nDate').value;
+    if (S.backfill && day && day <= S.backfill.to) {
+      const items = [...$('nLines').children].filter(r => r.querySelector('select').value)
+        .map(r => `・${r.querySelector('select').selectedOptions[0].textContent}　${r.querySelector('.qty').value || 0} ${r.querySelector('.unit').textContent}`);
+      if (!confirm(`補單確認\n客戶：${$('nCust').selectedOptions[0].textContent}\n交期：${day}\n${items.join('\n')}\n\n會直接記為「已出貨」，建立後不能再修改。確定建立？`)) return;
+    }
     try {
       const d = await App.busy($('nSave'), '建立中…', () => App.call('a_create', {
         customerCode: $('nCust').value,
@@ -723,9 +730,9 @@ function renderNewOrder() {
       S.creating = false;
       S.dirty = false;
       S.selected = d.order.id;
-      S.tab = '進行中';
+      S.tab = d.backfilled ? '已出貨' : '進行中';
       renderAll();
-      App.toast(d.pending ? `已建立 ${d.order.id}，${d.reasons.join('、')}，需放行` : `已建立 ${d.order.id}`);
+      App.toast(d.backfilled ? `已補單 ${d.order.id}（已出貨）` : d.pending ? `已建立 ${d.order.id}，${d.reasons.join('、')}，需放行` : `已建立 ${d.order.id}`);
     } catch (e) { App.toast(e.message, true); }
   });
 }
